@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, ChangeEvent } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import type { ChangeEvent } from 'react';
 import styled, { createGlobalStyle } from 'styled-components';
-import { prepareWithSegments, layoutWithLines } from '@chenglou/pretext';
 
 const GlobalStyle = createGlobalStyle`
   body { margin: 0; background: #0f0f0f; color: #888; font-family: monospace; overflow: hidden; font-size: 11px; }
@@ -69,7 +69,7 @@ export default function App() {
   const [isDragging, setIsDragging] = useState(false);
   
   // Controls State
-  const [engineMode, setEngineMode] = useState('ASCII'); // ASCII, HALFTONE, WAVES, SOBEL, DITHER
+  const [engineMode, setEngineMode] = useState('ASCII');
   const [columns, setColumns] = useState(120);
   const [charColor, setCharColor] = useState('#e4e4e4');
   const [preset, setPreset] = useState('DETAIL');
@@ -78,8 +78,8 @@ export default function App() {
   const [invert, setInvert] = useState(false);
   
   // Engine Specific Thresholds
-  const [edgeThreshold, setEdgeThreshold] = useState(50); // Sobel
-  const [ditherBias, setDitherBias] = useState(128);      // Atkinson Dither
+  const [edgeThreshold, setEdgeThreshold] = useState(50);
+  const [ditherBias, setDitherBias] = useState(128);
   
   const mediaRef = useRef<HTMLVideoElement | HTMLImageElement | null>(null);
   const hiddenCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -169,25 +169,22 @@ export default function App() {
       // ==========================================
       
       if (engineMode === 'ASCII') {
-        let ascii = '';
         const charRamp = PRESETS[preset];
-        for (let i = 0; i < pixels.length; i += 4) {
-          const luma = (0.299 * pixels[i] + 0.587 * pixels[i+1] + 0.114 * pixels[i+2]);
-          ascii += charRamp[Math.floor((luma / 255) * (charRamp.length - 1))];
-          if (((i / 4) + 1) % columns === 0) ascii += '\n';
-        }
-        
-        const font = `${charH}px monospace`;
         visibleCtx.fillStyle = charColor;
-        visibleCtx.font = font;
+        visibleCtx.font = `${charH}px monospace`;
         visibleCtx.textBaseline = "top";
 
-        try {
-          const prepared = prepareWithSegments(ascii, font, { whiteSpace: 'pre' });
-          const lines = layoutWithLines(prepared, visibleCanvas.width, charH);
-          for (const line of lines) {
-             let targetX = line.x ?? 0;
-             let targetY = line.y;
+        // Native Grid Rendering (Bypassing third-party library)
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < columns; x++) {
+             const i = (y * columns + x) * 4;
+             const luma = (0.299 * pixels[i] + 0.587 * pixels[i+1] + 0.114 * pixels[i+2]);
+             const normalizedLuma = Math.min(luma / 255, 1);
+             const char = charRamp[Math.floor(normalizedLuma * (charRamp.length - 1))];
+
+             let targetX = x * charW;
+             let targetY = y * charH;
+
              if (mouse.active) {
                const dy = targetY - mouse.y;
                if (Math.abs(dy) < 150) {
@@ -195,19 +192,16 @@ export default function App() {
                   targetX += Math.sin(targetY * 0.05 - performance.now() * 0.01) * (20 * distanceRatio);
                }
              }
-             visibleCtx.fillText(line.text, targetX, targetY);
+             
+             visibleCtx.fillText(char, targetX, targetY);
           }
-        } catch (err) {
-          const lines = ascii.split('\n');
-          lines.forEach((line, index) => { visibleCtx.fillText(line, 0, index * charH); });
         }
       } 
       
       else if (engineMode === 'SOBEL') {
         const charRamp = PRESETS[preset];
-        const font = `${charH}px monospace`;
         visibleCtx.fillStyle = charColor;
-        visibleCtx.font = font;
+        visibleCtx.font = `${charH}px monospace`;
         visibleCtx.textBaseline = "top";
 
         const getLuma = (x: number, y: number) => {
@@ -248,7 +242,6 @@ export default function App() {
         visibleCtx.fillStyle = charColor;
         const grid = new Float32Array(columns * rows);
         
-        // Populate math grid
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < columns; x++) {
              const i = (y * columns + x) * 4;
@@ -256,7 +249,6 @@ export default function App() {
           }
         }
 
-        // Atkinson Error Diffusion
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < columns; x++) {
             const idx = y * columns + x;
@@ -264,7 +256,6 @@ export default function App() {
             const newVal = oldVal > ditherBias ? 255 : 0;
             grid[idx] = newVal;
             
-            // Push 1/8th of the error to the 6 surrounding pixels
             const err = (oldVal - newVal) / 8;
             if (x+1 < columns) grid[idx + 1] += err;
             if (x+2 < columns) grid[idx + 2] += err;
